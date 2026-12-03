@@ -2368,34 +2368,6 @@ function slipNegBreak(ym){
     return {...x, parts, amt:round2(parts.reduce((a,[,v])=>a+v,0)), units:round2(x.p.u?.['57']||0)};
   }).filter(x=>x.amt<0 || x.units<0).sort((a,b)=>slipBranch(a).localeCompare(slipBranch(b),'he') || a.amt-b.amt);
 }
-// יום בחירות בתשלום מלא: 8 שעות × שכר מינימום. רכיב שבשמו "בחירות" (בלי % ובלי "עבודה", למשל "חג/בחירות שעות", סמל 26)
-const ELEC_SYM = '26', ELEC_MIN_H = 8;
-function slipElection(ym){
-  return slipPairs(ym).filter(x=>x.p).map(x=>{
-    const parts = Object.entries(x.p.p||{}).filter(([d])=>/בחירות/.test(d) && !isElecWork(d));
-    const amt = round2(parts.reduce((a,[,v])=>a+v,0)), h = round2(x.p.u?.[ELEC_SYM]||0);
-    return {...x, amt, h, rate: h ? round2(amt/h) : 0, desc: parts.map(([d])=>d).join(', ')};
-  }).filter(x=>x.h >= ELEC_MIN_H && Math.abs(x.amt - round2(ELEC_MIN_H*MIN_WAGE_H)) <= 0.1).sort((a,b)=>slipBranch(a).localeCompare(slipBranch(b),'he') || (+a.e||0)-(+b.e||0));
-}
-// זכאים ליום בחירות שלא קיבלו תשלום: תחילת עבודה לפני ה-13 בחודש, בלי פדיון חופשה לעוזב, עובד ישראלי, לא בשכר גלובלי
-// (לא מסומן ידנית כ"ללא ת.ז. ישראלית" ולא מקבל קרן השתלמות בתשלום לשכר, אלא אם הוא קטין לפי הגיל)
-const ELEC_CUT = 13;
-const elecPaidAny = x => Object.entries(x.p?.p||{}).some(([d,v])=>v && (/בחירות/.test(d) || isElecWork(d)));
-const slipForeign = (x, ym) => slipAge(x, ym)!=='minor' && (!!(priv['pslip-settings']?.khSal||{})[x.e||x.pe] || (x.p?.p?.['קרן השתלמות בתשלום']||0) > 0);
-function slipElectionMissing(ym){
-  const pairs = slipPairs(ym); if(!pairs.some(elecPaidAny)) return null;   // חודש בלי יום בחירות
-  const cut = `${ym}-${String(ELEC_CUT).padStart(2,'0')}`, out = {miss:[], noDate:[], worked:[]};
-  for(const x of pairs.filter(x=>slipPaid(x)>0 && !elecPaidAny(x))){
-    if(Object.keys(x.p.p).some(d=>/פדיון חופשה לעוזב/.test(d)) || slipForeign(x, ym) || slipGlobal(x)) continue;   // בשכר גלובלי יום הבחירות כלול במשכורת
-    const sd = wageRec(x)?.sd;
-    if(!sd){ out.noDate.push(x); continue; }
-    if(sd >= cut) continue;
-    if((x.p.p['ש.שבת/חג 200%']||0) > 0 || Object.keys(x.p.p).some(isElecWork)) out.worked.push({...x, sd}); else out.miss.push({...x, sd});
-  }
-  const ord = (a,b)=>slipBranch(a).localeCompare(slipBranch(b),'he') || (+a.e||0)-(+b.e||0);
-  Object.values(out).forEach(l=>l.sort(ord));
-  return out;
-}
 // חופשה ומחלה: שיעור התשלום לשעה ביחס לתעריף השעה של העובד (שעות רגילות ÷ יחידות, או התעריף בקובץ השכר השעתי). 100% = תשלום מלא
 // חלקיות משרה למחלה: ממוצע שלושת החודשים שקדמו לחודש השכר. שעות חלף שכר ועבודה (רגילות, חופשה, מחלה, חג) ÷ 182 שעות משרה מלאה.
 // יום מחלה = חלקיות × 8 שעות (יום של 8.4 שעות בלי חצי שעת הפסקה, שלא רלוונטית ביום מחלה)
@@ -2545,25 +2517,6 @@ function renderSlip(v){
       ${cap.length?`<div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th class="n">ימי עבודה</th><th class="n">נסיעות</th><th class="n">מעל ${money(TRV_CAP)}</th><th class="n">אחזקת רכב</th></tr></thead><tbody>
         ${cap.map(x=>`<tr><td class="first">${num_(x)}</td><td>${nm(x)}</td><td class="n">${x.t?.days?ltr(nf0.format(x.t.days)):'—'}</td><td class="n">${money(x.trv)}</td><td class="n"><span class="pill warn">${money(x.trv-TRV_CAP)}</span></td><td class="n">${x.car?money(x.car):'—'}</td></tr>`).join('')}</tbody></table></div>`:`<p class="muted">אין בירושלים עובדים עם החזר נסיעות מעל ${money(TRV_CAP)}.</p>`}`; })()}
       <p class="hint" style="margin-top:8px">אחזקת רכב נחשבת רכיב נסיעות. בבדיקת ירושלים נספרים נסיעות חודשי, נסיעות והוצאות נסיעה, בלי אחזקת רכב. סימון "יש הסעה" נשמר לעובד גם לחודשים הבאים, באזור הפרטי שלך. הסניף לפי TimeWatch.</p>
-    </section>`; };
-  const elecMissPanel = () => { const k = slipElectionMissing(ym); if(!k) return '';
-    const dt = x => x.sd ? ltr(x.sd.split('-').reverse().join('/')) : '—';
-    const tbl = xs => `<div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th>סניף</th><th>תחילת עבודה</th><th class="n">שעות רגילות בחודש</th><th class="n">ימי עבודה</th></tr></thead><tbody>
-      ${xs.map(x=>`<tr><td class="first">${num_(x)}</td><td>${nm(x)}</td><td>${esc(slipBranch(x))}</td><td>${dt(x)}</td><td class="n">${x.p.u?.['19']?ltr(nf2.format(x.p.u['19'])):'—'}</td><td class="n">${x.t?.days?ltr(nf0.format(x.t.days)):'—'}</td></tr>`).join('')}</tbody></table></div>`;
-    return `<section class="panel">
-      <div class="panel-head"><h2>זכאים ליום בחירות שלא קיבלו תשלום</h2><span class="small muted">${monthName(ym)} · ${k.miss.length} עובדים</span><button class="btn sm" type="button" data-slipx="elecmiss">ייצוא לאקסל</button></div>
-      ${k.miss.length?tbl(k.miss):'<p class="muted">כל הזכאים קיבלו תשלום על יום הבחירות.</p>'}
-      ${k.worked.length?`<details style="margin-top:10px"><summary class="small">${k.worked.length} עובדים בלי יום בחירות אבל עם שעות 200% (כנראה עבדו ביום הבחירות)</summary><div style="margin-top:6px">${tbl(k.worked)}</div></details>`:''}
-      ${k.noDate.length?`<details style="margin-top:10px"><summary class="small">${k.noDate.length} עובדים בלי תאריך תחילת עבודה בקובץ השכר השעתי, לא נבדקו</summary><div style="margin-top:6px">${tbl(k.noDate)}</div></details>`:''}
-      <p class="hint" style="margin-top:8px">זכאי = קיבל תלוש החודש, התחיל לעבוד לפני ${ELEC_CUT} ב${MONTHS[+ym.slice(5)-1]} (לפי קובץ השכר השעתי), אין לו פדיון חופשה לעוזב, והוא עובד ישראלי (לא מסומן "ללא ת.ז. ישראלית" ולא מקבל קרן השתלמות בתשלום לשכר, חוץ מקטינים), ולא בשכר גלובלי (שם יום הבחירות כלול במשכורת). "לא קיבל" = אין בתלוש אף רכיב עם המילה "בחירות".</p>
-    </section>`; };
-  const elecPanel = () => { const list = slipElection(ym); if(!list.length) return '';
-    const byBr = {}; list.forEach(x=>(byBr[slipBranch(x)] ||= []).push(x));
-    return `<section class="panel">
-      <div class="panel-head"><h2>יום בחירות בתשלום מלא</h2><span class="small muted">${monthName(ym)} · ${ELEC_MIN_H} שעות × ${ltr('₪'+nf2.format(MIN_WAGE_H))} = ${ltr('₪'+nf2.format(round2(ELEC_MIN_H*MIN_WAGE_H)))} · ${list.length} עובדים</span><button class="btn sm" type="button" data-slipx="elec">ייצוא לאקסל</button></div>
-      ${Object.entries(byBr).map(([br, xs])=>`<h3 style="margin:10px 0 6px">${esc(br)} (${xs.length})</h3><div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th class="n">שעות</th><th class="n">תשלום</th><th class="n">שעות רגילות בחודש</th></tr></thead><tbody>
-        ${xs.map(x=>`<tr><td class="first">${num_(x)}</td><td>${nm(x)}</td><td class="n">${ltr(nf2.format(x.h))}</td><td class="n">${ltr('₪'+nf2.format(x.amt))}</td><td class="n">${x.p.u?.['19']?ltr(nf2.format(x.p.u['19'])):'—'}</td></tr>`).join('')}</tbody></table></div>`).join('')}
-      <p class="hint" style="margin-top:8px">עובדים שקיבלו ברכיב ${esc([...new Set(list.map(x=>x.desc))].join(', '))} (סמל ${ELEC_SYM}) ${ELEC_MIN_H} שעות ותשלום של ${ELEC_MIN_H} × שכר מינימום. כשהרכיב משותף לחג ולבחירות, חודש עם יום חג בתשלום ייכלל גם הוא.</p>
     </section>`; };
   const leavePanel = () => { const k = slipLeavePay(ym); if(!k.vac.length && !k.sick.length && !slipLeaveDays(ym).length) return '';
     const tbl = (xs, sick) => `<div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th>סניף</th><th class="n">שעות</th>${sick?'<th class="n">ימים</th>':''}<th class="n">תשלום</th><th class="n">לשעה</th><th class="n">תעריף שעה</th><th class="n">שיעור</th>${sick?'<th class="n">TimeWatch: חלקי / מלא (ימים)</th>':''}</tr></thead><tbody>
@@ -2764,8 +2717,6 @@ function renderSlip(v){
     ${ratePanel()}
     ${negBrkPanel()}
     ${leavePanel()}
-    ${elecPanel()}
-    ${elecMissPanel()}
     ${bankPanel(ym)}
     ${minorPanel()}
     ${khPanel()}
@@ -2807,11 +2758,6 @@ function slipXlsx(which){
       slipLeaveDays(ym).map(x=>[x.e||pe(x)||x.pe, name(x), slipBranch(x), x.vp, x.vt, x.dv, x.sp, x.st, x.ds, notes(x)]), [10,22,14,12,12,10,12,12,10,30]);
     add('חופשה', head, k.vac.map(row), cols);
     add('מחלה', [...head, 'TimeWatch חלקי', 'TimeWatch מלא', 'צפוי 50%/100%', 'הפרש', 'חלקיות משרה %', 'יום מחלה (שעות)', 'ימים ששולמו (שעות ÷ 8)'], k.sick.map(x=>[...row(x), x.P||0, x.F||0, x.xp??'', x.d??(x.xp==null?'אין נתונים ב-TimeWatch':''), x.jf?round2(x.jf.frac*100):'', x.dayH||'', x.days]), [...cols, 12, 12, 12, 10, 12, 12, 12]); };
-  sheets.elecmiss = () => { const k = slipElectionMissing(ym) || {miss:[], worked:[], noDate:[]}, dt = x => x.sd ? x.sd.split('-').reverse().join('/') : '';
-    const head = ["מס' עובד",'שם','סניף','תחילת עבודה','שעות רגילות בחודש','ימי עבודה','הערה'], row = x => [x.e||pe(x)||x.pe, name(x), slipBranch(x), dt(x), x.p.u?.['19']||0, x.t?.days||0, notes(x)], cols = [10,22,14,12,12,10,30];
-    add('לא קיבלו יום בחירות', head, k.miss.map(row), cols); add('עם 200% בלי יום בחירות', head, k.worked.map(row), cols); add('בלי תאריך תחילה', head, k.noDate.map(row), cols); };
-  sheets.elec = () => add('יום בחירות תשלום מלא', ["מס' עובד",'שם','סניף','רכיב','שעות','תשלום','שעות רגילות בחודש','הערה'],
-    slipElection(ym).map(x=>[x.e||pe(x)||x.pe, name(x), slipBranch(x), x.desc, x.h, x.amt, x.p.u?.['19']||0, notes(x)]), [10,22,14,16,7,10,12,30]);
   sheets.negbrk = () => add('הפסקה במינוס', ["מס' עובד",'שם','סניף','שעות הפסקה בתלוש','תשלום הפסקה','הפסקות ב-TimeWatch','שעות רגילות','הערה'],
     slipNegBreak(ym).map(x=>[x.e||pe(x)||x.pe, name(x), slipBranch(x), x.units, x.amt, x.t?.brk??'', x.p.u?.['19']||0, notes(x)]), [10,22,14,12,12,12,11,30]);
   sheets.recup = () => add('בלי הבראה', ["מס' עובד",'שם','סניף','ימי עבודה','שעות רגילות','סה"כ תשלומים','הערה'],
@@ -2848,7 +2794,7 @@ function slipXlsx(which){
     add('כל העובדים', ['סניף', ...head], list.map(x=>[slipBranch(x), ...row(x)]), [14, ...cols]);
     Object.entries(byBr).forEach(([br, xs])=>add(br.replace(/[\\/?*\[\]:]/g,' ').slice(0,31), head, xs.map(row), cols)); };
   sheets['2'] = () => amt(2, 'נסיעות רכב ובונוסים'); sheets['3'] = () => amt(3, 'מפרעות');
-  const title = {units:'שעות', onesided:'עובדים בקובץ אחד', travel:'בלי נסיעות', recup:'בלי הבראה', kh:'קרן השתלמות', pen:'פנסיה', sen:'תוספת ותק', abs:'חופשה ומחלה', minor:'קטינים', tax:'חבות במס הכנסה', negbrk:'הפסקה במינוס', elec:'יום בחירות', elecmiss:'לא קיבלו יום בחירות', leave:'חופשה ומחלה', bank:'שינוי חשבון בנק', rates:'תשלום על שעות', '2':'נסיעות רכב ובונוסים', '3':'מפרעות'}[which];
+  const title = {units:'שעות', onesided:'עובדים בקובץ אחד', travel:'בלי נסיעות', recup:'בלי הבראה', kh:'קרן השתלמות', pen:'פנסיה', sen:'תוספת ותק', abs:'חופשה ומחלה', minor:'קטינים', tax:'חבות במס הכנסה', negbrk:'הפסקה במינוס', leave:'חופשה ומחלה', bank:'שינוי חשבון בנק', rates:'תשלום על שעות', '2':'נסיעות רכב ובונוסים', '3':'מפרעות'}[which];
   sheets[which]();
   saveXlsx(wb, `בדיקת תלושים ${ym} - ${title}.xlsx`);
 }
