@@ -2360,6 +2360,17 @@ function slipTravelCap(ym){
   return slipPairs(ym).filter(x=>x.p && TRV_CAP_BR.test(slipBranch(x))).map(x=>({...x, trv:round2(PEN_TRV.reduce((a,d)=>a+(x.p.p?.[d]||0),0)), car:round2(x.p.p?.['אחזקת רכב']||0)}))
     .filter(x=>x.trv > TRV_CAP).sort((a,b)=>b.trv-a.trv);
 }
+// מינימום נסיעות ליום עבודה: לפחות 16 ₪ × ימי העבודה ב-TimeWatch (כל רכיבי הנסיעות כולל אחזקת רכב).
+// בירושלים הצפוי לא עולה על החופשי החודשי (315 ₪). עובד בלי נסיעות בכלל מופיע בבדיקת "בלי רכיב נסיעות", ועובד עם הסעה לא נבדק
+const TRV_MIN_DAY = 16;
+function slipTravelMin(ym){
+  const shuttle = priv['pslip-settings']?.shuttle || {};
+  return slipPairs(ym).filter(x=>x.p && (x.t?.days||0) > 0 && !shuttle[x.e||x.pe]).map(x=>{
+    const trv = round2(SLIP_TR.reduce((a,d)=>a+(x.p.p?.[d]||0),0)), cap = TRV_CAP_BR.test(slipBranch(x));
+    const exp = round2(cap ? Math.min(TRV_MIN_DAY*x.t.days, TRV_CAP) : TRV_MIN_DAY*x.t.days);
+    return {...x, trv, exp, cap, perDay: round2(trv/x.t.days), gap: round2(exp-trv)};
+  }).filter(x=>x.trv > 0 && x.gap > KH_TOL).sort((a,b)=>slipBranch(a).localeCompare(slipBranch(b),'he') || b.gap-a.gap);
+}
 // תשלומי הפסקה במינוס: רכיב "השלמת שעות/ הפסקה" (או כל רכיב הפסקה) עם תשלום או שעות שליליים בתלוש
 const isBrk = d => /הפסק/.test(d);
 function slipNegBreak(ym){
@@ -2516,7 +2527,10 @@ function renderSlip(v){
       ${(()=>{ const cap = slipTravelCap(ym); return `<h3 style="margin:14px 0 6px">ירושלים: החזר נסיעות מעל ${money(TRV_CAP)} (חופשי חודשי) (${cap.length})</h3>
       ${cap.length?`<div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th class="n">ימי עבודה</th><th class="n">נסיעות</th><th class="n">מעל ${money(TRV_CAP)}</th><th class="n">אחזקת רכב</th></tr></thead><tbody>
         ${cap.map(x=>`<tr><td class="first">${num_(x)}</td><td>${nm(x)}</td><td class="n">${x.t?.days?ltr(nf0.format(x.t.days)):'—'}</td><td class="n">${money(x.trv)}</td><td class="n"><span class="pill warn">${money(x.trv-TRV_CAP)}</span></td><td class="n">${x.car?money(x.car):'—'}</td></tr>`).join('')}</tbody></table></div>`:`<p class="muted">אין בירושלים עובדים עם החזר נסיעות מעל ${money(TRV_CAP)}.</p>`}`; })()}
-      <p class="hint" style="margin-top:8px">אחזקת רכב נחשבת רכיב נסיעות. בבדיקת ירושלים נספרים נסיעות חודשי, נסיעות והוצאות נסיעה, בלי אחזקת רכב. סימון "יש הסעה" נשמר לעובד גם לחודשים הבאים, באזור הפרטי שלך. הסניף לפי TimeWatch.</p>
+      ${(()=>{ const low = slipTravelMin(ym); return `<h3 style="margin:14px 0 6px">נסיעות מתחת ל-${money(TRV_MIN_DAY)} ליום עבודה (${low.length})</h3>
+      ${low.length?`<div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th>סניף</th><th class="n">ימי עבודה</th><th class="n">נסיעות בתלוש</th><th class="n">ליום</th><th class="n">מינימום</th><th class="n">חסר</th></tr></thead><tbody>
+        ${low.map(x=>`<tr><td class="first">${num_(x)}</td><td>${nm(x)}</td><td>${esc(slipBranch(x))}</td><td class="n">${ltr(nf0.format(x.t.days))}</td><td class="n">${money(x.trv)}</td><td class="n">${ltr('₪'+nf2.format(x.perDay))}</td><td class="n">${money(x.exp)}${x.cap && x.exp===TRV_CAP?' <span class="small muted">(חופשי חודשי)</span>':''}</td><td class="n"><span class="pill bad">${money(x.gap)}</span></td></tr>`).join('')}</tbody></table></div>`:`<p class="muted">כל העובדים עם נסיעות בתלוש קיבלו לפחות ${money(TRV_MIN_DAY)} ליום עבודה.</p>`}`; })()}
+      <p class="hint" style="margin-top:8px">אחזקת רכב נחשבת רכיב נסיעות. מינימום ליום: כל רכיבי הנסיעות בתלוש (כולל אחזקת רכב) ÷ ימי העבודה ב-TimeWatch, לפחות ${money(TRV_MIN_DAY)}; בירושלים המינימום לא עולה על החופשי החודשי (${money(TRV_CAP)}). עובד בלי נסיעות בכלל מופיע ברשימה שלמעלה, ועובד שמסומן "יש הסעה" לא נבדק. הפרש של עד ${money(KH_TOL)} לא מסומן. בבדיקת ירושלים נספרים נסיעות חודשי, נסיעות והוצאות נסיעה, בלי אחזקת רכב. סימון "יש הסעה" נשמר לעובד גם לחודשים הבאים, באזור הפרטי שלך. הסניף לפי TimeWatch.</p>
     </section>`; };
   const leavePanel = () => { const k = slipLeavePay(ym); if(!k.vac.length && !k.sick.length && !slipLeaveDays(ym).length) return '';
     const tbl = (xs, sick) => `<div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th>סניף</th><th class="n">שעות</th>${sick?'<th class="n">ימים</th>':''}<th class="n">תשלום</th><th class="n">לשעה</th><th class="n">תעריף שעה</th><th class="n">שיעור</th>${sick?'<th class="n">TimeWatch: חלקי / מלא (ימים)</th>':''}</tr></thead><tbody>
@@ -2744,7 +2758,8 @@ function slipXlsx(which){
     travel: () => { const {open, done} = slipNoTravel(ym);
       add('בלי נסיעות', ["מס' עובד",'שם','סניף','ימי עבודה','שעות רגילות','יש הסעה','הערה'],
         [...open, ...done].sort((a,b)=>(a.t?.b||'').localeCompare(b.t?.b||'','he') || (b.t?.days||0)-(a.t?.days||0)).map(x=>[x.e||pe(x)||x.pe, name(x), x.t?.b||'לא ידוע', x.t?.days||0, x.p.u?.['19']||0, done.includes(x)?'כן':'', notes(x)]), [10,22,14,10,12,9,30]);
-      add('ירושלים מעל 315', ["מס' עובד",'שם','ימי עבודה','נסיעות','מעל 315','אחזקת רכב','הערה'], slipTravelCap(ym).map(x=>[x.e||pe(x)||x.pe, name(x), x.t?.days||0, x.trv, round2(x.trv-TRV_CAP), x.car, notes(x)]), [10,22,10,10,10,11,30]); },
+      add('ירושלים מעל 315', ["מס' עובד",'שם','ימי עבודה','נסיעות','מעל 315','אחזקת רכב','הערה'], slipTravelCap(ym).map(x=>[x.e||pe(x)||x.pe, name(x), x.t?.days||0, x.trv, round2(x.trv-TRV_CAP), x.car, notes(x)]), [10,22,10,10,10,11,30]);
+      add(`פחות מ-${TRV_MIN_DAY} ליום`, ["מס' עובד",'שם','סניף','ימי עבודה','נסיעות בתלוש','ליום','מינימום','חסר','הערה'], slipTravelMin(ym).map(x=>[x.e||pe(x)||x.pe, name(x), slipBranch(x), x.t.days, x.trv, x.perDay, x.exp, x.gap, notes(x)]), [10,22,14,10,12,9,10,9,30]); },
   };
   const amt = (st, title) => add(title, ["מס' עובד","מס' עובד בשכר",'שם','סניף','רכיב','TimeWatch','שכר','הפרש','פירוט בשכר','הערה'],
     slipAmtDiffs(ym, st).map(x=>[x.e||'', pe(x), name(x), x.t?.b||'', x.label, x.tw, x.pay, x.d, x.parts.map(([d,v])=>`${d} ${v}`).join(' + '), notes(x)]), [10,12,22,14,12,10,10,9,28,30]);
