@@ -299,7 +299,7 @@ function dateIso(v){   // תאריך מלא YYYY-MM-DD
 }
 const majority = arr => { const c={}; arr.filter(Boolean).forEach(x=>c[x]=(c[x]||0)+1); return Object.entries(c).sort((a,b)=>b[1]-a[1])[0]?.[0]||null; };
 let toastT;
-function toast(msg){ const t=$('#toast'); t.textContent=msg; t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>t.hidden=true,4000); }
+function toast(msg, ms=4000){ const t=$('#toast'); t.textContent=msg; t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>t.hidden=true,ms); }
 
 /* ============================================================ אחסון
    בעמוד שפורסם: מאגר משותף (db). בפתיחה מקומית של הקובץ: אחסון הדפדפן. */
@@ -3376,10 +3376,16 @@ async function handleFiles(files){
         toast(ts.every(t=>t.fromFile) ? `נקלטו תעריפים בתוקף מ: ${ts.map(t=>monthName(t.from)).join(', ')}` : `נקלטו ${Object.keys(ts[0].rates).length} תעריפים. יש לבחור מאיזה חודש הם בתוקף בלשונית "התאמת לקוחות"`);
         ui.tab='match'; continue;
       }
+      const slipYms = [];
       if(type==='components' && store.hasPrivate){   // לבדיקת התלושים: נתונים לפי עובד, לאזור הפרטי
-        try{ for(const {ym, data} of await parseComponentsEmp(wb, f.name)){ await store.savePrivate('pslip-pay-'+ym, data); ui.slipYm = ym; } }catch(e){ console.error(e); }
+        try{ for(const {ym, data} of await parseComponentsEmp(wb, f.name)){ await store.savePrivate('pslip-pay-'+ym, data); ui.slipYm = ym; slipYms.push(ym); } }catch(e){ console.error(e); }
       }
-      const res = ({revenue:parseRevenue, hours:parseHours, payroll:parsePayroll, components:parseComponents})[type](wb, f.name);
+      let res;
+      try{ res = ({revenue:parseRevenue, hours:parseHours, payroll:parsePayroll, components:parseComponents})[type](wb, f.name); }
+      catch(e){   // רכיבי שכר שנקלטו לבדיקת התלושים, אבל לדשבורדים חסר עדיין דוח העלות של החודש: זו לא שגיאה בקריאת הקובץ
+        if(!slipYms.length) throw e;
+        toast(`רכיבי השכר ל${slipYms.map(monthName).join(', ')} נקלטו לבדיקת התלושים. לדשבורדים: ${e.message}, ואז להעלות את רכיבי השכר שוב`, 9000); continue;
+      }
       for(const {ym, data, staff} of [].concat(res)){
         if(!ym){ toast(`לא זוהה החודש בקובץ ${f.name}`); continue; }
         const doc = Object.assign({ym}, months[ym]||{}, {[type]:data});
