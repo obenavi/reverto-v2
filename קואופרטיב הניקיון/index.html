@@ -2269,12 +2269,19 @@ function penFunds(x){
   return F;
 }
 const perms = (arr, k) => k===0 ? [[]] : arr.flatMap((a,i)=>perms([...arr.slice(0,i), ...arr.slice(i+1)], k-1).map(p=>[a,...p]));
+// מסתננים: המעסיק בלבד מפקיד פיקדון חודשי של 16% משכר הפנסיה (בלי ניכוי עובד, בלי קופת נסיעות ושעות נוספות ובלי גמל בתשלום לשכר)
+const DEP_RATE = 0.16;
+const slipDeposit = x => !!(priv['pslip-settings']?.deposit || {})[x.e || x.pe];
 function slipPension(ym){
-  const out = {missing:[], off:[], sal:[], ok:{main:0, travel:0, ot:0}};
+  const out = {missing:[], off:[], sal:[], dep:[], ok:{main:0, travel:0, ot:0}};
   for(const x of slipPairs(ym).filter(x=>slipPaid(x)>0 && slipWorked(x))){
     const P = x.p.p, bases = {main: round2(KH_BASE.reduce((a,d)=>a+(P[d]||0),0) + Object.entries(P).filter(([d])=>KH_RETRO.test(d)).reduce((a,[,v])=>a+v,0)),
       travel: round2(PEN_TRV.reduce((a,d)=>a+(P[d]||0),0)), ot: round2(Object.entries(P).filter(([d])=>PEN_OT.test(d)).reduce((a,[,v])=>a+v,0))};
     const sal = P['גמל בתשלום']||0, F = penFunds(x), mk = slipMarked(x, ym);
+    if(slipDeposit(x)){
+      const er = round2(Object.values(F).reduce((a,v)=>a+v[1]+v[2],0)), emp = round2(Object.values(F).reduce((a,v)=>a+v[0],0)), xp = round2(DEP_RATE*bases.main), d = round2(er - xp);
+      out.dep.push({...x, base:bases.main, er, emp, sal, xp, d, funds:Object.keys(F).join(', '), ok: Math.abs(d)<=KH_TOL && emp<=KH_TOL && !sal}); continue;
+    }
     // קופה עם הפקדת מעביד בלבד (בלי ניכוי עובד ובלי פיצויים) לא משויכת לסוג; מוצגת בנפרד
     const erOnly = Object.keys(F).filter(f=>!F[f][0] && !F[f][2] && F[f][1]>KH_TOL), funds = Object.keys(F).filter(f=>!erOnly.includes(f) && F[f].some(v=>v));
     erOnly.forEach(f=>out.off.push({...x, role:'other', base:bases.main, fund:f, act:F[f].map(round2), xp:[0,0,0], d:F[f].map(round2), erOnly:true}));
@@ -2694,7 +2701,12 @@ function renderSlip(v){
       ${k.off.length?`<div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th>קופה</th><th class="n">שכר לקופה</th><th class="n">עובד</th><th class="n">מעביד</th><th class="n">פיצויים</th><th class="n">הפרש עובד</th><th class="n">הפרש מעביד</th><th class="n">הפרש פיצויים</th><th>הערה</th></tr></thead><tbody>
         ${k.off.map(x=>`<tr><td class="first">${num_(x)}</td><td>${nm(x)}</td><td>${rn(x.role)} <span class="muted small">(${x.fund})</span></td><td class="n">${money(x.base)}</td><td class="n">${money(x.act[0])}</td><td class="n">${money(x.act[1])}</td><td class="n">${money(x.act[2])}</td>
           ${x.role==='other'?'<td></td><td></td><td></td>':x.d.map(v=>`<td class="n">${Math.abs(v)>KH_TOL?`<span class="pill ${v<0?'bad':'warn'}">${sgn(v)}</span>`:'<span class="muted">תקין</span>'}</td>`).join('')}
-          <td class="small">${x.erOnly&&x.base?`הפקדת מעביד בלבד, ${pct(x.act[1]/x.base,1)} מהשכר`:''}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">כל ההפרשות בשיעור הנכון.</p>'}
+          <td class="small">${x.erOnly&&x.base?`הפקדת מעביד בלבד, ${pct(x.act[1]/x.base,1)} מהשכר <label class="small" style="margin-inline-start:6px"><input type="checkbox" data-deposit="${esc(x.e||x.pe)}"> מסתנן (פיקדון ${pct(DEP_RATE,0)})</label>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">כל ההפרשות בשיעור הנכון.</p>'}
+      ${k.dep.length?`<h3 style="margin:14px 0 6px">מסתננים: פיקדון ${pct(DEP_RATE,0)} מהמעביד בלבד (${k.dep.filter(x=>!x.ok).length} לא תקינים מתוך ${k.dep.length})</h3>
+      <div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th>סניף</th><th class="n">שכר לפנסיה</th><th class="n">פיקדון מעביד</th><th class="n">צפוי ${pct(DEP_RATE,0)}</th><th class="n">הפרש</th><th class="n">ניכוי עובד</th><th class="n">גמל בתשלום</th><th></th></tr></thead><tbody>
+        ${k.dep.map(x=>`<tr><td class="first">${num_(x)}</td><td>${nm(x)}</td><td>${esc(slipBranch(x))}</td><td class="n">${money(x.base)}</td><td class="n">${money(x.er)}</td><td class="n">${money(x.xp)}</td>
+          <td class="n">${Math.abs(x.d)>KH_TOL?`<span class="pill ${x.d<0?'bad':'warn'}">${sgn(x.d)}</span>`:'<span class="muted">תקין</span>'}</td><td class="n">${x.emp>KH_TOL?`<span class="pill bad">${money(x.emp)}</span>`:'—'}</td><td class="n">${x.sal?`<span class="pill bad">${money(x.sal)}</span>`:'—'}</td>
+          <td><label class="small"><input type="checkbox" data-deposit="${esc(x.e||x.pe)}" checked> מסתנן</label></td></tr>`).join('')}</tbody></table></div>`:''}
       <h3 style="margin:14px 0 6px">גמל בתשלום לשכר שלא בשיעור הנכון (${badSal.length}) <span class="small muted">${k.sal.length-badSal.length} תקינים מתוך ${k.sal.length}</span></h3>
       ${badSal.length?`<div class="tbl-wrap"><table class="compact"><thead><tr><th class="first">מס' עובד</th><th>שם</th><th class="n">שכר</th><th class="n">נסיעות</th><th class="n">שעות נוספות</th><th class="n">גמל בתשלום</th><th class="n">צפוי</th><th class="n">הפרש</th><th>הערה</th></tr></thead><tbody>
         ${badSal.map(x=>`<tr><td class="first">${num_(x)}</td><td>${nm(x)}</td><td class="n">${money(x.base)}</td><td class="n">${x.bt?money(x.bt):'—'}</td><td class="n">${x.bo?money(x.bo):'—'}</td><td class="n">${money(x.sal)}</td><td class="n">${money(x.xs)}</td><td class="n"><span class="pill ${x.ds<0?'bad':'warn'}">${sgn(x.ds)}</span></td>
@@ -2801,6 +2813,7 @@ function slipXlsx(which){
     add('חסרה הפרשה', ["מס' עובד",'שם','סניף','קופה','שכר לקופה','צפוי עובד','צפוי מעביד','צפוי פיצויים','הערה'], k.missing.map(x=>[x.e||pe(x)||x.pe, name(x), x.t?.b||'', rn(x.role), x.base, ...x.xp, notes(x)]), [10,22,14,16,11,10,10,11,30]);
     add('שיעור לא נכון', ["מס' עובד",'שם','סניף','קופה','אות','שכר לקופה','עובד','מעביד','פיצויים','הפרש עובד','הפרש מעביד','הפרש פיצויים','הערה'],
       k.off.map(x=>[x.e||pe(x)||x.pe, name(x), x.t?.b||'', rn(x.role), x.fund, x.base, ...x.act, ...(x.role==='other'?['','','']:x.d), [x.erOnly&&x.base?`הפקדת מעביד בלבד ${round2(x.act[1]/x.base*100)}%`:'', notes(x)].filter(Boolean).join(' · ')]), [10,22,14,16,5,11,9,9,9,10,10,10,30]);
+    add('פיקדון מסתננים', ["מס' עובד",'שם','סניף','שכר לפנסיה','פיקדון מעביד','צפוי 16%','הפרש','ניכוי עובד','גמל בתשלום','תקין'], k.dep.map(x=>[x.e||pe(x)||x.pe, name(x), slipBranch(x), x.base, x.er, x.xp, x.d, x.emp, x.sal, x.ok?'כן':'לא']), [10,22,14,12,12,11,10,10,10,7]);
     add('גמל בתשלום', ["מס' עובד",'שם','שכר','נסיעות','שעות נוספות','גמל בתשלום','צפוי','הפרש','יש גם קופה'], k.sal.filter(x=>Math.abs(x.ds)>KH_TOL).map(x=>[x.e||pe(x)||x.pe, name(x), x.base, x.bt, x.bo, x.sal, x.xs, x.ds, x.hasFund?'כן':'']), [10,22,11,10,11,11,11,9,10]); };
   sheets.sen = () => { const k = slipSeniority(ym), dt = x => x.sd.split('-').reverse().join('/');
     add('בלי תוספת ותק', ["מס' עובד",'שם','סניף','תחילת עבודה','שנות ותק','שיעור','שעות עבודה','צפוי','הערה'], k.missing.map(x=>[x.e||pe(x)||x.pe, name(x), x.t?.b||'', dt(x), x.yrs, x.rate, x.work, x.xp, notes(x)]), [10,22,14,12,9,7,11,10,30]);
@@ -3577,6 +3590,8 @@ document.addEventListener('change', async e=>{
   else if(t.id==='bk-file' && t.files[0]){ const f = t.files[0]; t.value=''; await readBackup(f); }
   else if(d.khsal){ const cur = priv['pslip-settings'] || {}, m = {...(cur.khSal||{})}; if(t.checked) m[d.khsal] = true; else delete m[d.khsal];
     await store.savePrivate('pslip-settings', {...cur, khSal:m}); render(); toast(t.checked?'סומן: קטין / ללא ת.ז. ישראלית':'הסימון הוסר'); }
+  else if(d.deposit){ const cur = priv['pslip-settings'] || {}, m = {...(cur.deposit||{})}; if(t.checked) m[d.deposit] = true; else delete m[d.deposit];
+    await store.savePrivate('pslip-settings', {...cur, deposit:m}); render(); toast(t.checked?'סומן כמסתנן: נבדק פיקדון 16%':'הסימון הוסר'); }
   else if(d.shuttle){ const cur = priv['pslip-settings'] || {}, sh = {...(cur.shuttle||{})}; if(t.checked) sh[d.shuttle] = true; else delete sh[d.shuttle];
     await store.savePrivate('pslip-settings', {...cur, shuttle:sh}); render(); toast(t.checked?'סומן: יש הסעה':'הסימון הוסר'); }
   else if(t.id==='slip-ym'){ ui.slipYm = t.value; render(); }
